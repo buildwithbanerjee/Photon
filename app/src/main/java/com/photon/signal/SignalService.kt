@@ -19,9 +19,11 @@ class SignalService : Service() {
         const val ACTION_START = "com.photon.signal.START"
         const val ACTION_STOP = "com.photon.signal.STOP"
         const val EXTRA_MODE = "mode"
+        const val EXTRA_STROBE_HZ = "strobe_hz"
         private const val CHANNEL_ID = "photon_signals"
         private const val NOTIFICATION_ID = 41
         private const val TAG = "PhotonSignal"
+        private const val SESSION_LIMIT_MS = 3 * 60 * 1000L
     }
 
     private lateinit var cameraManager: CameraManager
@@ -29,6 +31,7 @@ class SignalService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
     private var mode = "SOS"
+    private var strobeHz = 5
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
@@ -46,6 +49,7 @@ class SignalService : Service() {
             ACTION_STOP -> stopSignal()
             ACTION_START -> {
                 mode = intent.getStringExtra(EXTRA_MODE) ?: "SOS"
+                strobeHz = intent.getIntExtra(EXTRA_STROBE_HZ, 5).coerceIn(2, 8)
                 startForeground(NOTIFICATION_ID, buildNotification())
                 startSignal()
             }
@@ -61,6 +65,7 @@ class SignalService : Service() {
         try {
             val pm = getSystemService(POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PHOTON:Signal").apply { setReferenceCounted(false); acquire() }
+            handler.postDelayed({ if (running) stopSignal() }, SESSION_LIMIT_MS)
             if (mode == "STROBE") runStrobe() else runSos()
         } catch (error: Exception) {
             Log.e(TAG, "Unable to start signal", error)
@@ -70,12 +75,13 @@ class SignalService : Service() {
 
     private fun runStrobe() {
         if (!running || mode != "STROBE") return
+        val halfCycleMs = (1000L / (strobeHz * 2)).coerceAtLeast(1L)
         setTorch(true)
         handler.postDelayed({
             if (!running || mode != "STROBE") return@postDelayed
             setTorch(false)
-            handler.postDelayed({ runStrobe() }, 100L)
-        }, 100L)
+            handler.postDelayed({ runStrobe() }, halfCycleMs)
+        }, halfCycleMs)
     }
 
     private fun runSos() {
@@ -126,7 +132,7 @@ class SignalService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("PHOTON • $mode active")
-            .setContentText("Your flashlight is transmitting a signal.")
+            .setContentText("Auto-stops after 3 minutes. Tap STOP to end sooner.")
             .setContentIntent(openPending)
             .addAction(Notification.Action.Builder(null, "STOP", stopPending).build())
             .setOngoing(true)

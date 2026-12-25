@@ -32,7 +32,15 @@ private val Cyan = Color(0xFF53E0E8)
 private val Muted = Color(0xFF91A4B8)
 
 class MainActivity : ComponentActivity() {
-    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+    private var pendingMode: String? = null
+    private var pendingStrobeHz: Int = 5
+
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val mode = pendingMode
+        pendingMode = null
+        if (granted && mode != null) launchSignal(mode, pendingStrobeHz)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,11 +60,22 @@ class MainActivity : ComponentActivity() {
         if (permissions.isNotEmpty()) permissionLauncher.launch(permissions.toTypedArray())
     }
 
-    private fun startSignal(mode: String) {
+    private fun startSignal(mode: String, strobeHz: Int) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA)); return
+            pendingMode = mode
+            pendingStrobeHz = strobeHz
+            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+            return
         }
-        val intent = Intent(this, SignalService::class.java).apply { action = SignalService.ACTION_START; putExtra(SignalService.EXTRA_MODE, mode) }
+        launchSignal(mode, strobeHz)
+    }
+
+    private fun launchSignal(mode: String, strobeHz: Int) {
+        val intent = Intent(this, SignalService::class.java).apply {
+            action = SignalService.ACTION_START
+            putExtra(SignalService.EXTRA_MODE, mode)
+            putExtra(SignalService.EXTRA_STROBE_HZ, strobeHz)
+        }
         ContextCompat.startForegroundService(this, intent)
     }
 
@@ -66,8 +85,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun PhotonHome(onStart: (String) -> Unit, onStop: () -> Unit) {
+private fun PhotonHome(onStart: (String, Int) -> Unit, onStop: () -> Unit) {
     var active by remember { mutableStateOf<String?>(null) }
+    var strobeHz by remember { mutableFloatStateOf(5f) }
     Surface(Modifier.fillMaxSize(), color = Ink) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -78,24 +98,33 @@ private fun PhotonHome(onStart: (String) -> Unit, onStop: () -> Unit) {
                     Text("OPTICAL SIGNAL SYSTEM", fontSize = 9.sp, color = Muted, letterSpacing = 2.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("v0.1.0", color = Muted, fontSize = 11.sp)
+                Text("v0.2.0", color = Muted, fontSize = 11.sp)
             }
-            Spacer(Modifier.height(48.dp))
+            Spacer(Modifier.height(34.dp))
             Text("LIGHT. WITH INTENT.", color = Cyan, fontSize = 11.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
             Text(if (active == null) "Ready to signal" else "$active SIGNAL ACTIVE", fontSize = 25.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             Text("Choose a transmission mode", color = Muted, fontSize = 13.sp)
-            Spacer(Modifier.height(36.dp))
-            ModeCard("SOS", "International Morse distress signal", "···  ━━━  ···  •  REPEATING", { Icon(Icons.Default.Sos, null, tint = Cyan, modifier = Modifier.size(28.dp)) }, active == "SOS") { active = "SOS"; onStart("SOS") }
+            Spacer(Modifier.height(28.dp))
+            ModeCard("SOS", "International Morse distress signal", "···  ━━━  ···  •  REPEATING", { Icon(Icons.Default.Sos, null, tint = Cyan, modifier = Modifier.size(28.dp)) }, active == "SOS") { active = "SOS"; onStart("SOS", strobeHz.toInt()) }
             Spacer(Modifier.height(14.dp))
-            ModeCard("STROBE", "Rapid, repeating ON / OFF pulses", "5 PULSES PER SECOND", { Icon(Icons.Default.FlashOn, null, tint = Cyan, modifier = Modifier.size(28.dp)) }, active == "STROBE") { active = "STROBE"; onStart("STROBE") }
+            ModeCard("STROBE", "Rapid, repeating ON / OFF pulses", "${strobeHz.toInt()} PULSES PER SECOND", { Icon(Icons.Default.FlashOn, null, tint = Cyan, modifier = Modifier.size(28.dp)) }, active == "STROBE") { active = "STROBE"; onStart("STROBE", strobeHz.toInt()) }
+            Spacer(Modifier.height(20.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("STROBE SPEED", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.weight(1f))
+                Text("${strobeHz.toInt()} Hz", color = Cyan, fontWeight = FontWeight.Bold)
+            }
+            Slider(value = strobeHz, onValueChange = { strobeHz = it }, valueRange = 2f..8f, steps = 5, enabled = active != "STROBE")
+            Text("2–8 Hz • Stop the signal before changing speed.", color = Muted, fontSize = 10.sp)
             Spacer(Modifier.weight(1f))
             Button(onClick = { active = null; onStop() }, modifier = Modifier.fillMaxWidth().height(58.dp), shape = RoundedCornerShape(18.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB93845), contentColor = Color.White)) {
                 Icon(Icons.Default.FlashlightOff, null); Spacer(Modifier.width(10.dp)); Text("STOP SIGNAL", fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             }
-            Spacer(Modifier.height(16.dp))
-            Text("Flashing lights may affect photosensitive people. Use responsibly.", color = Muted, fontSize = 10.sp)
+            Spacer(Modifier.height(12.dp))
+            Text("Sessions automatically stop after 3 minutes.", color = Muted, fontSize = 10.sp)
+            Text("Flashing lights may affect photosensitive people. Never aim at eyes or drivers.", color = Muted, fontSize = 10.sp)
             Text("LOCAL OPERATION • NO INTERNET REQUIRED", color = Color(0xFF53677B), fontSize = 9.sp, letterSpacing = 1.sp)
         }
     }
